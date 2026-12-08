@@ -400,10 +400,11 @@ async function ejecutar(nombre, args) {
 
 // ------------------------------------------------------------------ servidor
 
-const servidor = new Server(
-  { name: "cammesa", version: "0.1.0" },
-  { capabilities: { tools: {} } }
-);
+function crearServidor() {
+  const servidor = new Server(
+    { name: "cammesa", version: "0.1.0" },
+    { capabilities: { tools: {} } }
+  );
 
 servidor.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: HERRAMIENTAS,
@@ -438,6 +439,9 @@ servidor.setRequestHandler(CallToolRequestSchema, async (peticion) => {
   }
 });
 
+  return servidor;
+}
+
 async function cerrar() {
   await logout();
   process.exit(0);
@@ -465,15 +469,17 @@ if (MODO === "http") {
     );
   }
 
-  const transporte = new StreamableHTTPServerTransport({
-    sessionIdGenerator: undefined, // sin estado: cada pedido se atiende solo
-  });
-  await servidor.connect(transporte);
+  const registrar = (req, estado, nota) =>
+    console.error(
+      `${new Date().toISOString()} ${req.method} ${req.url} -> ${estado}` +
+        (nota ? ` (${nota})` : "")
+    );
 
   createServer(async (req, res) => {
     const ruta = (req.url || "").split("?")[0];
 
     if (ruta === "/health") {
+      registrar(req, 200);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -486,6 +492,7 @@ if (MODO === "http") {
     }
 
     if (ruta !== "/mcp") {
+      registrar(req, 404);
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Usá /mcp" }));
       return;
@@ -494,30 +501,65 @@ if (MODO === "http") {
     if (TOKEN) {
       const dado = (req.headers.authorization || "").replace(/^Bearer /i, "");
       if (dado !== TOKEN) {
+        registrar(req, 401, "token");
         res.writeHead(401, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Token inválido o ausente" }));
         return;
       }
     }
 
+    // Sin estado: no hay stream que mantener abierto ni sesión que cerrar.
+    if (req.method !== "POST") {
+      registrar(req, 405);
+      res.writeHead(405, {
+        "Content-Type": "application/json",
+        Allow: "POST",
+      });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          error: { code: -32000, message: "Usá POST contra /mcp." },
+          id: null,
+        })
+      );
+      return;
+    }
+
     let crudo = "";
+    let servidor;
+    let transporte;
     try {
       for await (const trozo of req) {
         crudo += trozo;
         if (crudo.length > 2_000_000) {
+          registrar(req, 413);
           res.writeHead(413).end();
           return;
         }
       }
+      // Un servidor y un transporte nuevos por pedido: en modo sin estado el
+      // transporte queda atado a una respuesta y no se puede reutilizar.
+      servidor = crearServidor();
+      transporte = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+      });
+      res.on("close", () => {
+        transporte.close().catch(() => {});
+        servidor.close().catch(() => {});
+      });
+      await servidor.connect(transporte);
       await transporte.handleRequest(
         req,
         res,
         crudo ? JSON.parse(crudo) : undefined
       );
+      registrar(req, res.statusCode);
     } catch (e) {
+      const motivo = String(e && e.message ? e.message : e);
+      registrar(req, res.headersSent ? res.statusCode : 400, motivo);
       if (!res.headersSent) {
         res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: String(e && e.message ? e.message : e) }));
+        res.end(JSON.stringify({ error: motivo }));
       }
     }
   }).listen(PUERTO, () => {
@@ -528,6 +570,7 @@ if (MODO === "http") {
     );
   });
 } else {
+  const servidor = crearServidor();
   const transporte = new StdioServerTransport();
   await servidor.connect(transporte);
   console.error(
