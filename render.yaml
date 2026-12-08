@@ -1,0 +1,21 @@
+# Configuración para Render. Si desplegás ahí, no hace falta tocar nada más:
+# Render lee este archivo y arma el servicio solo.
+services:
+  - type: web
+    name: cammesa-mcp
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install --omit=dev
+    startCommand: node index.js
+    healthCheckPath: /health
+    envVars:
+      - key: CAMMESA_MCP_MODE
+        value: http
+      - key: NODE_ENV
+        value: production
+      # Render genera este token solo la primera vez y lo guarda.
+      # Lo vas a necesitar para dar de alta el conector: se copia
+      # desde el panel de Render, en Environment.
+      - key: CAMMESA_MCP_TOKEN
+        generateValue: true
