@@ -1,0 +1,19 @@
+{
+  "name": "cammesa-mcp",
+  "version": "0.1.0",
+  "description": "Servidor MCP para la API Web de CAMMESA — HINS Energía",
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "cammesa-mcp": "index.js"
+  },
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
